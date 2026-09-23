@@ -121,7 +121,8 @@ def run_validation(datasets: dict, unsloth: dict, records: list, llm=None) -> di
     quality_filtered = len(deduped) - len(judged)
 
     quality_score = _score(judged, format_ok)
-    status = "PASS" if quality_score >= config.quality_pass_score else "FAIL"
+    # status(PASS/FAIL)는 이 시점엔 형식·답변길이만 반영된 임시값이다. 공공기관 권장
+    # 기준(엔티티 근거성·환각·중복률·메타데이터)까지 반영한 최종값은 아래 10)에서 계산한다.
 
     # 6) 근거성(grounding) — 각 레코드 output이 '같은 소스 문서 전체'에 근거하는지 점수·
     #    플래그로 저장한다. 대조를 청크가 아닌 문서 전체로 하는 이유는 엔티티 검증과 동일하다:
@@ -197,6 +198,32 @@ def run_validation(datasets: dict, unsloth: dict, records: list, llm=None) -> di
         r.get("source_document") and r.get("keyword") for r in judged
     ) if judged else False
     grade = _grade(quality_score)
+
+    # 공공기관 권장 기준 게이트(이번 수정) — 지금까지 이 4항목(엔티티 근거성·환각·
+    # 중복률·메타데이터 완전성)은 리포트 표에만 표시되고 quality_score/status(형식·
+    # 답변길이만 반영)에는 영향을 주지 않았다. 그 결과 엔티티 근거성이 기준(0.80)
+    # 미달이거나 환각·중복이 기준을 넘어도 상단에는 "PASS"가 그대로 떴다(실측: 건설국토
+    # 데이터셋 엔티티 근거성 0.743 < 0.80인데도 status=PASS로 표시됨 — 2026-09-23 jev
+    # 교차검증으로 발견). 의미 유사도·OCR 정확도는 옵트인 측정이라 미측정(None)이 흔해
+    # 게이트에서는 제외하고 리포트 N/A 표시만 유지한다(기존 export.py 로직 그대로).
+    std_checks = {
+        "entity_grounding": None if entity_grounding is None else entity_grounding >= config.std_grounding,
+        "hallucination_rate": hallucination_rate <= config.std_hallucination_max,
+        "duplicate_rate": dup_rate <= config.std_duplicate_max,
+        "metadata_complete": bool(metadata_complete),
+    }
+    std_checkable = [v for v in std_checks.values() if v is not None]
+    public_sector_pass = all(std_checkable) if std_checkable else True
+    # 최종 status: 기존 형식/답변길이 기준(quality_score)과 공공기관 4항목 게이트를 모두
+    # 충족해야 PASS. 둘 중 하나라도 실패하면 FAIL — 어느 쪽이 원인인지는 issues에 남긴다.
+    status = "PASS" if (quality_score >= config.quality_pass_score and public_sector_pass) else "FAIL"
+    if quality_score >= config.quality_pass_score and not public_sector_pass:
+        failed = [k for k, v in std_checks.items() if v is False]
+        issues.append(
+            f"경고: 형식·품질 점수는 기준을 충족하나 공공기관 권장 기준 미달 항목이 있어 "
+            f"status=FAIL로 반영됨 ({', '.join(failed)})"
+        )
+
     # 품질 신호 플래그(드롭하지 않고 집계만): 초단답(30자 미만), 부정문 의미반전 위험
     # (input엔 부정 표지가 있는데 output엔 사라져 의미가 뒤집힐 위험 방향).
     for r in judged:
@@ -217,6 +244,10 @@ def run_validation(datasets: dict, unsloth: dict, records: list, llm=None) -> di
         "quality_score": quality_score,
         "status": status,
         "grade": grade,
+        # 공공기관 권장 기준 게이트 결과(위 status 계산에 이미 반영됨). 리포트가 이 값을 그대로 써서
+        # export.py의 판정 표와 이 게이트가 서로 다른 기준으로 드리지 않도록 한다.
+        "public_sector_pass": public_sector_pass,
+        "public_sector_checks": std_checks,
         "row_count": len(judged),
         "duplicates_removed": dup_removed,
         "duplicate_rate": dup_rate,

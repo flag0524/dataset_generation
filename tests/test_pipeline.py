@@ -396,6 +396,49 @@ def test_s_drop_hallucinated_article():
     assert v["hallucination_rate"] == 0.0           # 정제 후 환각율 0
 
 
+# 공공기관 권장 기준 게이트(2026-09-23 jev 교차검증으로 발견): 엔티티 근거성이 기준(0.80)
+# 미달이면 quality_score/format이 정상이어도 최종 status는 FAIL이어야 한다. 종전에는 이 4항목
+# (엔티티 근거성·환각·중복률·메타데이터)이 리포트 표에만 표시되고 status에는 반영되지 않았다.
+def test_s_public_sector_gate_fails_low_entity_grounding():
+    from src import validate
+    src_doc = "이 사업은 국토교통부장관이 주관하며 비용은 3천만원이다."
+    recs = [
+        # 원문에 실재하는 엔티티만 인용 → 완전 근거
+        {"id": "1", "question": "q1", "answer": "국토교통부장관이 주관하고 비용은 3천만원이다",
+         "output": "국토교통부장관이 주관하고 비용은 3천만원이다", "input": src_doc,
+         "source_document": "d.pdf", "keyword": ["행정"], "category": "knowledge"},
+        # 원문에 없는 기관명·금액(조문 인용이 아니므로 환각 조문 제거 대상은 아님) → 근거 없음
+        {"id": "2", "question": "q2", "answer": "환경부장관이 승인하며 비용은 5천만원이다",
+         "output": "환경부장관이 승인하며 비용은 5천만원이다", "input": src_doc,
+         "source_document": "d.pdf", "keyword": ["행정"], "category": "knowledge"},
+    ]
+    v = validate.run_validation({"instruction": [], "qa": [], "rag": []}, {}, recs)
+    assert v["entity_grounding"] < 0.80
+    assert v["public_sector_checks"]["entity_grounding"] is False
+    assert v["public_sector_pass"] is False
+    # 형식·답변길이 기준(quality_score)은 정상이어도 공공기관 기준 미달이면 전체 FAIL
+    assert v["quality_score"] >= 90
+    assert v["status"] == "FAIL"
+    assert any("공공기관 권장 기준" in i for i in v["issues"])
+
+
+# 공공기관 권장 기준 게이트: 엔티티가 전혀 없는(entity_grounding=None) 일반 설명형 데이터셋은
+# 측정 불가 항목으로 게이트에서 제외되어야 한다(무리하게 실패시키지 않음, N/A 취급).
+def test_s_public_sector_gate_skips_when_no_entities():
+    from src import validate
+    src_doc = "민원은 방문으로 접수한다. 담당자는 종류를 구분한다."
+    recs = [
+        {"id": "1", "question": "q1", "answer": "민원은 방문으로 접수하고 담당자가 종류를 구분한다",
+         "output": "민원은 방문으로 접수하고 담당자가 종류를 구분한다", "input": src_doc,
+         "source_document": "d.txt", "keyword": ["행정"], "category": "knowledge"},
+    ]
+    v = validate.run_validation({"instruction": [], "qa": [], "rag": []}, {}, recs)
+    assert v["entity_grounding"] is None
+    assert v["public_sector_checks"]["entity_grounding"] is None
+    assert v["public_sector_pass"] is True
+    assert v["status"] == "PASS"
+
+
 # 부정문 의미반전(보고서 #4): input의 부정어가 output에서 사라지면 품질 신호 플래그
 # 발주 주체 정규화: 원문에 없는 '발주처'류를 표준 용어 '발주자'로 교체(원문 용어는 보존)
 def test_s_normalize_orderer():
