@@ -439,6 +439,33 @@ def test_s_public_sector_gate_skips_when_no_entities():
     assert v["status"] == "PASS"
 
 
+# 공공기관 게이트 회귀(사용자 pytest 실측으로 발견): 소스가 작을 때(capacity < min_rows) 중복건수
+# 몇 건만으로도 중복률(%)이 쉽게 기준을 넘는다(sample_admin.txt 실측: 26행 중 중복 4건=13.3%).
+# 이때 공공기관 게이트가 이를 하드 FAIL로 처리하면 안 된다 — 4)의 사이즈 게이트와 같은 기준으로
+# 소스가 작을 때는 정보 표시만 하고 게이트에서는 제외(None)해야 한다.
+def test_s_public_sector_gate_ignores_duplicate_noise_on_small_source():
+    from src import validate
+    src_doc = "민원은 접수 후 7일 이내에 처리해야 한다."
+    recs = [
+        {"id": f"a{i}", "question": "민원 처리 절차는 무엇인가",
+         "answer": "민원은 접수 후 7일 이내에 처리해야 한다고 규정한다",
+         "output": "민원은 접수 후 7일 이내에 처리해야 한다고 규정한다", "input": src_doc,
+         "source_document": "d.txt", "keyword": ["행정"], "category": "knowledge"}
+        for i in range(3)  # 동일 질문·답변 3건 → 2건이 중복으로 제거된다
+    ] + [
+        {"id": "b", "question": "예외 사유는 무엇인가",
+         "answer": "사유서를 작성하면 기한을 연장할 수 있다고 규정한다",
+         "output": "사유서를 작성하면 기한을 연장할 수 있다고 규정한다", "input": src_doc,
+         "source_document": "d.txt", "keyword": ["행정"], "category": "knowledge"},
+    ]
+    v = validate.run_validation({"instruction": [], "qa": [], "rag": []}, {}, recs)
+    assert v["duplicates_removed"] == 2
+    assert v["duplicate_rate"] > 3.0                       # 기준(3%)은 넘음
+    assert v["public_sector_checks"]["duplicate_rate"] is None  # 소스 작아 게이트 제외(판정 보류)
+    assert v["public_sector_pass"] is True
+    assert v["status"] == "PASS"
+
+
 # 부정문 의미반전(보고서 #4): input의 부정어가 output에서 사라지면 품질 신호 플래그
 # 발주 주체 정규화: 원문에 없는 '발주처'류를 표준 용어 '발주자'로 교체(원문 용어는 보존)
 def test_s_normalize_orderer():
@@ -451,6 +478,25 @@ def test_s_normalize_orderer():
     # 정규화 후 '발주처'는 환각 엔티티로 잡히지 않는다
     from src.validate import _entities
     assert "발주처" not in _entities(pipeline._normalize_orderer("발주처가 발주한다", src))
+
+
+# mock(Ollama 미가용) 생성 경로 회귀: terms 앵글이 서로 다른 세그먼트에도 또같은 답변을
+# 내던 버그(문서 공통 키워드만 쓰고 seg 미참조) 수정 확인. 사용자 pytest 실측으로 발견
+# (sample_admin.txt 휴리스틱 경로에서 terms 카테고리 15건이 전부 동일 문자열로 중복 제거되어
+# 공공기관 중복률 기준 3%를 훨씬 넘기는 13~17%가 나옴).
+def test_s_mock_derive_terms_differs_per_segment():
+    from src.pipeline import _mock_derive
+
+    meta = {"keywords": ["민원", "처리", "기한"]}
+    seg_a = "일반민원은 접수일로부터 7일 이내에 처리해야 한다"
+    seg_b = "고충민원은 14일 이내에 처리한다"
+    out_a = _mock_derive(seg_a, meta, "지방행정 전문가")
+    out_b = _mock_derive(seg_b, meta, "지방행정 전문가")
+    # 서로 다른 세그먼트면 terms 답변도 달라야 한다(이전엔 문서 공통 키워드만 써서 동일했음).
+    assert out_a["angles"]["terms"]["a"] != out_b["angles"]["terms"]["a"]
+    # 다른 압글들도 마찬가지(서로 다른 seg를 참조하므로).
+    for kind in ("explain", "summarize", "rule", "procedure", "example", "compare"):
+        assert out_a["angles"][kind]["a"] != out_b["angles"][kind]["a"]
 
 
 # write_csv: 백슬래시 리터럴 보존(이스케이프 금지) + QUOTE_ALL + UTF-8 BOM
