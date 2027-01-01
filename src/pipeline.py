@@ -481,11 +481,18 @@ def _mock_derive(seg: str, meta: dict, expert: str) -> dict:
     # LLM 미가용(mock/테스트) 전용 결정론적 출력. 실제 LLM 경로에서는 호출되지 않으며
     # 학습용 데이터가 아니다(파이프라인 end-to-end 구동·구조 검증 목적).
     kw = ", ".join(meta["keywords"][:3]) or "핵심 사항"
+    # 세그먼트별 핵심어(문서 공통 키워드가 아니라 이 청크 자체의 빈도어)를 우선 쓴다.
+    # 예전엔 terms 앵글만 meta['keywords'](문서 전체 공통값)만 넣고 seg를 전혀 참조하지
+    # 않아, 세그먼트가 몇 개든 terms 카테고리 답변이 전부 동일 문자열이 되어 중복률이
+    # 치솟았다(실측: sample_admin.txt 16세그먼트 → terms 15건이 중복 제거 대상, 26~74행
+    # 규모에서 13~17% 중복 — 공공기관 기준 3% 대폭 초과). seg 스니펫을 넣어 세그먼트마다
+    # 달라지게 한다(다른 앵글과 동일한 패턴).
+    seg_kw = ", ".join(_top_keywords(seg, n=3)) or kw
     a = {
         "explain": f"[mock] {expert}의 관점에서 보면 이 내용은 다음을 뜻한다 — {seg}.",
         "summarize": f"[mock] 요약하면, 본문은 '{seg[:40]}' 등을 다루는 내용이다.",
         "rule": f"[mock] 처리 기준: '{seg[:40]}' 상황에서 {expert}가 정해진 절차를 적용한다.",
-        "terms": f"[mock] 핵심 용어는 {kw}이며, 본문은 이를 중심으로 기술되어 있다.",
+        "terms": f"[mock] 핵심 용어는 {seg_kw}이며, '{seg[:40]}' 부분을 중심으로 기술되어 있다.",
         "procedure": f"[mock] 처리 절차: '{seg[:40]}'를 접수·검토·처리 순으로 진행한다.",
         "example": f"[mock] 적용 사례: '{seg[:40]}'가 문제되는 상황에 이 내용이 적용된다.",
         "compare": f"[mock] 현행과 달리 개정으로 '{seg[:40]}' 부분이 바뀐다.",

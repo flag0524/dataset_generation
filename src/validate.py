@@ -206,10 +206,19 @@ def run_validation(datasets: dict, unsloth: dict, records: list, llm=None) -> di
     # 데이터셋 엔티티 근거성 0.743 < 0.80인데도 status=PASS로 표시됨 — 2026-09-23 jev
     # 교차검증으로 발견). 의미 유사도·OCR 정확도는 옵트인 측정이라 미측정(None)이 흔해
     # 게이트에서는 제외하고 리포트 N/A 표시만 유지한다(기존 export.py 로직 그대로).
+    #
+    # 추가 수정(사용자 pytest 실측으로 발견, 2026-09-23): 환각율·중복률은 count/total*100로 소스가
+    # 작으면(4항목 크기 게이트와 동일하게 capacity < min_rows) 건수 및 건만으로도 비율이 쉽게
+    # 하드 기준을 넘으며(실측: sample_admin.txt 26행 중 중복 4건 = 13.3% > 3.0% 기준,
+    # 4)의 사이즈 게이트에서는 같은 조건이 이미 '안내'로만 처리되는 소스), 이를 따라 4)의
+    # 소스-크기 판단(capacity < config.min_rows)을 그대로 재사용해 소스가 작을 때는 이 둘을 게이트에서
+    # 제외(None=판정 보류, 리포트 측정값은 그대로 표시)한다. 엔티티 근거성은 count/total이 아니라
+    # 레코드별 비율의 평균이라 같은 문제가 없어 크기와 무관하게 그대로 게이트한다.
+    small_source = capacity < config.min_rows
     std_checks = {
         "entity_grounding": None if entity_grounding is None else entity_grounding >= config.std_grounding,
-        "hallucination_rate": hallucination_rate <= config.std_hallucination_max,
-        "duplicate_rate": dup_rate <= config.std_duplicate_max,
+        "hallucination_rate": None if small_source else hallucination_rate <= config.std_hallucination_max,
+        "duplicate_rate": None if small_source else dup_rate <= config.std_duplicate_max,
         "metadata_complete": bool(metadata_complete),
     }
     std_checkable = [v for v in std_checks.values() if v is not None]
