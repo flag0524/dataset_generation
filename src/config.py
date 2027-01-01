@@ -11,6 +11,8 @@ class Config:
     # CPU 로컬 추론 기준: 호출당 대기 한도(초)와 컨텍스트 토큰 수
     ollama_timeout: float = float(os.getenv("OLLAMA_TIMEOUT", "900"))
     ollama_num_ctx: int = int(os.getenv("OLLAMA_NUM_CTX", "8192"))
+    # GPU에 올릴 레이어 수. 비우면 Ollama 자동, 0이면 CPU 전용(저용량 GPU는 이쪽이 빠름)
+    ollama_num_gpu: str = os.getenv("OLLAMA_NUM_GPU", "")
     # STEP4 세그먼트별 LLM 호출 동시 실행 수 (I/O 대기 단축용)
     llm_concurrency: int = int(os.getenv("LLM_CONCURRENCY", "1"))
     # STEP3~4 LLM 작업 전체 벽시계 예산(초). 0이면 무제한(기본) — 데이터셋 생성은

@@ -39,3 +39,14 @@ def test_http_error_is_not_silently_swallowed(monkeypatch):
     llm = _client(monkeypatch, _Resp(404, {"error": "model not found"}), {})
     with pytest.raises(RuntimeError, match="model not found"):
         llm.generate("q")
+
+
+def test_num_gpu_sent_only_when_set(monkeypatch):
+    sent = {}
+    llm = _client(monkeypatch, _Resp(200, {"response": "ok"}), sent)
+    monkeypatch.setattr(llm.cfg, "ollama_num_gpu", "")
+    llm.generate("q")
+    assert "num_gpu" not in sent["json"]["options"]
+    monkeypatch.setattr(llm.cfg, "ollama_num_gpu", "0")
+    llm.generate("q")
+    assert sent["json"]["options"]["num_gpu"] == 0

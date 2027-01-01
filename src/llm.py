@@ -30,6 +30,9 @@ class LLMClient:
         # 실제 Ollama 호출. 서버 미가용·시간 초과는 mock 응답, HTTP 오류(모델 없음·
         # 결제 필요 등)는 예외로 알린다. timeout 미지정 시 cfg.ollama_timeout.
         if self.available():
+            options = {"num_ctx": self.cfg.ollama_num_ctx}
+            if self.cfg.ollama_num_gpu:
+                options["num_gpu"] = int(self.cfg.ollama_num_gpu)
             try:
                 import requests
 
@@ -41,7 +44,7 @@ class LLMClient:
                         "system": system,
                         "stream": False,
                         "think": False,  # 추론 과정 생성은 CPU에서 지나치게 느리다
-                        "options": {"num_ctx": self.cfg.ollama_num_ctx},
+                        "options": options,
                     },
                     timeout=timeout or self.cfg.ollama_timeout,
                 )
