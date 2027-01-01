@@ -1,8 +1,11 @@
 # Ollama LLM 호출을 래핑하고 미가용 시 결정론적 mock으로 폴백하는 클라이언트
 import json
+import logging
 import re
 
 from .config import config
+
+log = logging.getLogger(__name__)
 
 
 class LLMClient:
@@ -24,7 +27,8 @@ class LLMClient:
         return self._available
 
     def generate(self, prompt: str, system: str = "", timeout: float = None) -> str:
-        # 실제 Ollama 호출, 실패 시 mock 응답. timeout 미지정 시 기본 120초.
+        # 실제 Ollama 호출. 서버 미가용·시간 초과는 mock 응답, HTTP 오류(모델 없음·
+        # 결제 필요 등)는 예외로 알린다. timeout 미지정 시 cfg.ollama_timeout.
         if self.available():
             try:
                 import requests
@@ -36,12 +40,21 @@ class LLMClient:
                         "prompt": prompt,
                         "system": system,
                         "stream": False,
+                        "think": False,  # 추론 과정 생성은 CPU에서 지나치게 느리다
+                        "options": {"num_ctx": self.cfg.ollama_num_ctx},
                     },
-                    timeout=timeout or 120,
+                    timeout=timeout or self.cfg.ollama_timeout,
                 )
+                if not r.ok:
+                    raise RuntimeError(
+                        f"Ollama 오류 {r.status_code} ({self.cfg.ollama_model}): "
+                        f"{r.json().get('error', '')}"
+                    )
                 return r.json().get("response", "")
-            except Exception:
-                pass
+            except RuntimeError:
+                raise
+            except Exception as e:
+                log.warning("Ollama 호출 실패, 해당 항목은 비웁니다: %s", e)
         return self._mock(prompt, system)
 
     def generate_json(self, prompt: str, system: str = "", timeout: float = None) -> dict:

@@ -7,9 +7,12 @@ from dataclasses import dataclass
 class Config:
     # LLM (Ollama) 설정
     ollama_host: str = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-    ollama_model: str = os.getenv("OLLAMA_MODEL", "gemma4:31b-cloud")
+    ollama_model: str = os.getenv("OLLAMA_MODEL", "gemma4:e4b")
+    # CPU 로컬 추론 기준: 호출당 대기 한도(초)와 컨텍스트 토큰 수
+    ollama_timeout: float = float(os.getenv("OLLAMA_TIMEOUT", "900"))
+    ollama_num_ctx: int = int(os.getenv("OLLAMA_NUM_CTX", "8192"))
     # STEP4 세그먼트별 LLM 호출 동시 실행 수 (I/O 대기 단축용)
-    llm_concurrency: int = int(os.getenv("LLM_CONCURRENCY", "5"))
+    llm_concurrency: int = int(os.getenv("LLM_CONCURRENCY", "1"))
     # STEP3~4 LLM 작업 전체 벽시계 예산(초). 0이면 무제한(기본) — 데이터셋 생성은
     # 품질 우선이라 모든 청크를 실제 LLM으로 생성한다. 예산을 양수로 두면 '빠른 미리보기'
     # 모드가 되어 초과분 청크는 드롭되며, 산출물은 학습용이 아닌 미완성본이다.
